@@ -1,0 +1,6 @@
+# Dependencies & build artifacts (installed/built cleanly per OS)
+node_modules/
+dist/
+.vite/
+.DS_Store
+Thumbs.db
