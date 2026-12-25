@@ -121,7 +121,7 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <CelebrationProvider>
-        <div className="relative min-h-dvh overflow-x-hidden">
+        <div className="relative min-h-dvh overflow-x-clip">
           <StarfieldCanvas />
 
           <AnimatePresence mode="wait">

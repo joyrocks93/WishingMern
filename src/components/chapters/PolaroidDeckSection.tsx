@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  animate,
   AnimatePresence,
   motion,
   useMotionValue,
@@ -20,15 +21,29 @@ interface PolaroidCardProps {
 
 function PolaroidCard({ photo, isTop, stackIndex, onSwipeOut }: PolaroidCardProps) {
   const x = useMotionValue(0);
-  const rotate = useTransform(x, [-220, 0, 220], [-14, 0, 14]);
-  const opacity = useTransform(x, [-260, -140, 0, 140, 260], [0.4, 0.9, 1, 0.9, 0.4]);
+  const rotate = useTransform(x, [-150, 0, 150], [-10, 0, 10]);
+  const opacity = useTransform(x, [-190, -100, 0, 100, 190], [0.25, 0.9, 1, 0.9, 0.25]);
   const [liked, setLiked] = useState(false);
   const [burstHearts, setBurstHearts] = useState<number[]>([]);
 
   const handleDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    if (Math.abs(info.offset.x) > 95 || Math.abs(info.velocity.x) > 450) {
+    const swipedFar = Math.abs(info.offset.x) > 58;
+    const swipedFast = Math.abs(info.velocity.x) > 320 && Math.abs(info.offset.x) > 20;
+
+    if (swipedFar || swipedFast) {
+      const dir =
+        info.offset.x !== 0
+          ? info.offset.x > 0
+            ? 1
+            : -1
+          : info.velocity.x > 0
+            ? 1
+            : -1;
       soundEngine.playChime(stackIndex + 2);
-      onSwipeOut(info.offset.x > 0 ? 1 : -1);
+      onSwipeOut(dir);
+    } else {
+      // Smoothly spring back to center only when swipe is cancelled (avoids fighting exit)
+      void animate(x, 0, { type: 'spring', stiffness: 420, damping: 30 });
     }
   };
 
@@ -38,33 +53,48 @@ function PolaroidCard({ photo, isTop, stackIndex, onSwipeOut }: PolaroidCardProp
     setBurstHearts((prev) => [...prev.slice(-4), Date.now()]);
   };
 
-  const restRotate = stackIndex === 0 ? 0 : stackIndex % 2 === 1 ? -4 : 4;
+  const restRotate = stackIndex === 0 ? 0 : stackIndex % 2 === 1 ? -3.5 : 3.5;
+  const restOpacity = 1 - stackIndex * 0.14;
 
   return (
     <motion.div
       style={{
         x: isTop ? x : 0,
         rotate: isTop ? rotate : restRotate,
-        opacity: isTop ? opacity : 1 - stackIndex * 0.14,
+        opacity: isTop ? opacity : restOpacity,
         zIndex: 20 - stackIndex,
-        touchAction: isTop ? 'none' : 'auto',
+        touchAction: isTop ? 'pan-y' : 'auto',
       }}
-      initial={{ scale: 0.92, y: 20, opacity: 0 }}
-      animate={{
-        scale: 1 - stackIndex * 0.045,
-        y: stackIndex * 10,
-        opacity: 1 - stackIndex * 0.14,
+      initial="enter"
+      animate="center"
+      exit="exit"
+      variants={{
+        enter: { scale: 0.9, y: 24, opacity: 0 },
+        center: {
+          scale: 1 - stackIndex * 0.045,
+          y: stackIndex * 10,
+          opacity: restOpacity,
+        },
+        exit: (dir: number) => ({
+          x: (dir || 1) * 185,
+          scale: 0.86,
+          opacity: 0,
+          rotate: (dir || 1) * 12,
+          zIndex: 30,
+          transition: { duration: 0.22, ease: 'easeOut' },
+        }),
       }}
-      exit={{ x: 280, opacity: 0, rotate: 16, transition: { duration: 0.28 } }}
-      transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 26 }}
       drag={isTop ? 'x' : false}
-      dragConstraints={{ left: 0, right: 0 }}
-      dragElastic={0.85}
+      dragMomentum={false}
+      dragElastic={0.9}
       onDragEnd={isTop ? handleDragEnd : undefined}
       onDoubleClick={isTop ? triggerLike : undefined}
-      className={`absolute inset-0 select-none rounded-2xl border border-[#FAF5F0]/20 bg-[#FAF5F0] p-3 pb-5 text-[#1E1436] shadow-[0_24px_55px_rgba(0,0,0,0.6)] ${
-        isTop ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'
-      }`}
+      className={`absolute inset-0 select-none rounded-2xl border border-[#FAF5F0]/20 bg-[#FAF5F0] p-3 pb-5 text-[#1E1436] will-change-transform ${
+        stackIndex < 2
+          ? 'shadow-[0_20px_45px_rgba(0,0,0,0.55)]'
+          : 'shadow-[0_10px_25px_rgba(0,0,0,0.35)]'
+      } ${isTop ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'}`}
     >
       <div className="relative h-[74%] w-full overflow-hidden rounded-xl bg-[#130D24]">
         <img
@@ -129,8 +159,10 @@ function PolaroidCard({ photo, isTop, stackIndex, onSwipeOut }: PolaroidCardProp
 export function PolaroidDeckSection() {
   const [cards, setCards] = useState<PhotoMemory[]>(birthdayConfig.photos);
   const [activeNum, setActiveNum] = useState(0);
+  const [swipeDir, setSwipeDir] = useState(1);
 
-  const cycleNext = () => {
+  const cycleNext = (dir = 1) => {
+    setSwipeDir(dir);
     setCards((prev) => {
       const [first, ...rest] = prev;
       return [...rest, first];
@@ -139,6 +171,7 @@ export function PolaroidDeckSection() {
   };
 
   const cyclePrev = () => {
+    setSwipeDir(-1);
     setCards((prev) => {
       const last = prev[prev.length - 1];
       return [last, ...prev.slice(0, -1)];
@@ -148,11 +181,12 @@ export function PolaroidDeckSection() {
 
   const shuffleCards = () => {
     soundEngine.playChime(3);
+    setSwipeDir(1);
     setCards((prev) => [...prev].sort(() => Math.random() - 0.5));
   };
 
   return (
-    <section id="polaroids" className="relative px-5 py-20 sm:py-28">
+    <section id="polaroids" className="relative overflow-x-clip px-5 py-20 sm:py-28">
       <div className="mx-auto max-w-lg text-center">
         <motion.div
           initial={{ opacity: 0, y: 24 }}
@@ -172,8 +206,8 @@ export function PolaroidDeckSection() {
         </motion.div>
 
         {/* 3D Card Stack */}
-        <div className="relative mx-auto mt-9 h-[430px] w-full max-w-[310px] sm:h-[460px] sm:max-w-[330px]">
-          <AnimatePresence initial={false}>
+        <div className="relative mx-auto mt-9 h-[390px] w-[268px] sm:h-[460px] sm:w-[330px]">
+          <AnimatePresence initial={false} custom={swipeDir}>
             {cards.slice(0, 4).map((photo, idx) => (
               <PolaroidCard
                 key={photo.id}
@@ -213,7 +247,7 @@ export function PolaroidDeckSection() {
             type="button"
             onClick={() => {
               soundEngine.playChime(4);
-              cycleNext();
+              cycleNext(1);
             }}
             aria-label="Next polaroid"
             className="glass-pill flex h-10 w-10 items-center justify-center rounded-full text-[#FAF5F0] transition hover:border-[#E8B4B8]"
