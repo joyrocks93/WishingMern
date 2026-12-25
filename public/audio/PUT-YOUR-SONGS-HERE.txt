@@ -1,12 +1,9 @@
-Drop your MP3 songs in this folder to customize Kolu's journey soundtrack:
+Audio tracks for Kolu's journey are stored as JSON payloads (.json) so download
+managers (like IDM) never hijack them into file downloads when preloading:
 
-- you-are-my-sunshine.mp3  -> Hero & Birthday Cake (Opening)
-- one_thousand_years.mp3   -> Polaroid Deck & Memory Timeline
-- celine_dion.mp3          -> Constellation Sky & Wax-Sealed Love Letter
-- ed_sheeran_perfect.mp3   -> Star Jar, Coupons & Sky Lantern Finale
+- Track 1 (Hero & Cake): Built-in "You Are My Sunshine" music-box melody
+- one_thousand_years.json  -> Polaroid Deck & Memory Timeline
+- celine_dion.json         -> Constellation Sky & Wax-Sealed Love Letter
+- ed_sheeran_perfect.json  -> Star Jar, Coupons & Sky Lantern Finale
 
-Note: Tracks 1 and 2 also include built-in music-box renditions as fallback.
-Tracks 3 and 4 play your custom MP3 files with smooth fade-outs, gaps, and fade-ins.
-
-You can rename files, add more tracks, or assign tracks to chapters in:
-src/data/birthdayConfig.ts (inside soundtrack.tracks)
+To customize tracks, edit `soundtrack.tracks` in `src/data/birthdayConfig.ts`.

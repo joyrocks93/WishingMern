@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
 import { ChevronLeft, ChevronRight, MapPin, Maximize2, X } from 'lucide-react';
 import { birthdayConfig, type PhotoEra, type PhotoMemory } from '../../data/birthdayConfig';
+import { getAssetSrc } from '../../utils/assetPreloader';
 import { soundEngine } from '../../utils/soundEngine';
 
 const ERA_FILTERS: Array<'All' | PhotoEra> = [
@@ -136,9 +137,8 @@ export function MemoryTimelineSection() {
                   >
                     <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#130D24]">
                       <img
-                        src={photo.src}
+                        src={getAssetSrc(photo.src)}
                         alt={photo.title}
-                        loading="lazy"
                         decoding="async"
                         className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                       />
@@ -208,7 +208,7 @@ export function MemoryTimelineSection() {
 
               <div className="relative aspect-[3/4] max-h-[60dvh] w-full overflow-hidden bg-[#090714]">
                 <img
-                  src={selected.src}
+                  src={getAssetSrc(selected.src)}
                   alt={selected.title}
                   className="h-full w-full object-contain"
                 />

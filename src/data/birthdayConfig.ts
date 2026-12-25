@@ -45,8 +45,8 @@ export interface AudioTrack {
   id: string;
   title: string;
   artist: string;
-  /** Put your MP3 files inside public/audio/ (e.g. /audio/song-1.mp3) */
-  src: string;
+  /** Path to audio JSON/file inside public/audio/ (optional if using fallbackMood) */
+  src?: string;
   /** Shown in the playlist drawer so she sees which part of the story it belongs to */
   chapterLabel: string;
   /** Section IDs ('hero', 'cake', 'polaroids', 'timeline', 'constellation', 'letter', 'gifts', 'finale') */
@@ -584,7 +584,6 @@ export const birthdayConfig: BirthdayConfig = {
         id: 'track-1',
         title: 'You Are My Sunshine',
         artist: 'Opening & Cake',
-        src: '/audio/you-are-my-sunshine.mp3',
         chapterLabel: 'Hero & Cake',
         chapters: ['hero', 'cake'],
         fallbackMood: 'sunshine',
@@ -593,7 +592,7 @@ export const birthdayConfig: BirthdayConfig = {
         id: 'track-2',
         title: 'A Thousand Years',
         artist: 'Christina Perri',
-        src: '/audio/one_thousand_years.mp3',
+        src: '/audio/one_thousand_years.json',
         chapterLabel: 'Polaroids & Timeline',
         chapters: ['polaroids', 'timeline'],
         fallbackMood: 'thousandYears',
@@ -602,7 +601,7 @@ export const birthdayConfig: BirthdayConfig = {
         id: 'track-3',
         title: 'Celine Dion',
         artist: 'Celine Dion',
-        src: '/audio/celine_dion.mp3',
+        src: '/audio/celine_dion.json',
         chapterLabel: 'Stars & Love Letter',
         chapters: ['constellation', 'letter'],
       },
@@ -610,7 +609,7 @@ export const birthdayConfig: BirthdayConfig = {
         id: 'track-4',
         title: 'Perfect',
         artist: 'Ed Sheeran',
-        src: '/audio/ed_sheeran_perfect.mp3',
+        src: '/audio/ed_sheeran_perfect.json',
         chapterLabel: 'Star Jar & Finale',
         chapters: ['gifts', 'finale'],
       },

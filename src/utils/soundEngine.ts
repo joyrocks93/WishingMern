@@ -146,6 +146,7 @@ class SoundEngine {
   private ctx: AudioContext | null = null;
   private activePlayback: ActivePlayback | null = null;
   private bufferCache = new Map<string, AudioBuffer | null>();
+  private rawAudioCache = new Map<string, ArrayBuffer>();
   private loadingPromises = new Map<string, Promise<AudioBuffer | null>>();
   private trackOffsets = new Map<string, number>();
   private tracks: AudioTrack[] = [];
@@ -172,7 +173,7 @@ class SoundEngine {
 
   getState(): SoundState {
     const currentTrack = this.tracks[this.currentIndex] ?? null;
-    const hasCustomTrack = currentTrack
+    const hasCustomTrack = currentTrack?.src
       ? this.bufferCache.get(currentTrack.src) instanceof AudioBuffer
       : false;
     return {
@@ -206,7 +207,19 @@ class SoundEngine {
     return this.ctx;
   }
 
-  private async loadTrackBuffer(src: string): Promise<AudioBuffer | null> {
+  /** Pre-seed raw MP3 bytes downloaded during initial preloading to avoid any second fetch */
+  seedRawAudio(src: string, raw: ArrayBuffer | null) {
+    if (!raw) {
+      if (!this.bufferCache.has(src)) {
+        this.bufferCache.set(src, null);
+      }
+      return;
+    }
+    this.rawAudioCache.set(src, raw);
+  }
+
+  private async loadTrackBuffer(src?: string): Promise<AudioBuffer | null> {
+    if (!src) return null;
     if (this.bufferCache.has(src)) {
       return this.bufferCache.get(src) ?? null;
     }
@@ -215,13 +228,31 @@ class SoundEngine {
 
     const promise = (async () => {
       try {
-        const res = await fetch(src, { cache: 'force-cache' });
-        const contentType = (res.headers.get('content-type') || '').toLowerCase();
-        if (!res.ok || contentType.includes('text/html')) {
-          this.bufferCache.set(src, null);
-          return null;
+        const preloadedRaw = this.rawAudioCache.get(src);
+        let arrayBuf: ArrayBuffer;
+
+        if (preloadedRaw) {
+          arrayBuf = preloadedRaw.slice(0);
+        } else {
+          const res = await fetch(src, { cache: 'force-cache' });
+          const contentType = (res.headers.get('content-type') || '').toLowerCase();
+          if (!res.ok || contentType.includes('text/html')) {
+            this.bufferCache.set(src, null);
+            return null;
+          }
+          if (contentType.includes('json') || src.endsWith('.json')) {
+            const parsed = (await res.json()) as { b64: string };
+            const binary = window.atob(parsed.b64);
+            const out = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+              out[i] = binary.charCodeAt(i);
+            }
+            arrayBuf = out.buffer;
+          } else {
+            arrayBuf = await res.arrayBuffer();
+          }
         }
-        const arrayBuf = await res.arrayBuffer();
+
         const ctx = this.ensureContext();
         if (!ctx) {
           this.bufferCache.set(src, null);
@@ -229,6 +260,7 @@ class SoundEngine {
         }
         const decoded = await ctx.decodeAudioData(arrayBuf);
         this.bufferCache.set(src, decoded);
+        this.rawAudioCache.delete(src);
         return decoded;
       } catch {
         this.bufferCache.set(src, null);
@@ -265,13 +297,14 @@ class SoundEngine {
       return;
     }
 
+    const trackKey = playback.track.src ?? playback.track.id;
     const now = ctx.currentTime;
     const elapsed = Math.max(0, now - playback.startedCtxTime);
     const currentPos = playback.startOffset + elapsed;
     if (currentPos < playback.duration - END_FADE_SEC) {
-      this.trackOffsets.set(playback.track.src, currentPos);
+      this.trackOffsets.set(trackKey, currentPos);
     } else {
-      this.trackOffsets.set(playback.track.src, 0);
+      this.trackOffsets.set(trackKey, 0);
     }
 
     const gain = playback.gainNode.gain;
@@ -291,10 +324,11 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    let offset = this.trackOffsets.get(track.src) ?? 0;
+    const trackKey = track.src ?? track.id;
+    let offset = this.trackOffsets.get(trackKey) ?? 0;
     if (offset >= buffer.duration - END_FADE_SEC) {
       offset = 0;
-      this.trackOffsets.set(track.src, 0);
+      this.trackOffsets.set(trackKey, 0);
     }
 
     const source = ctx.createBufferSource();
@@ -330,14 +364,14 @@ class SoundEngine {
     source.onended = () => {
       if (playback.stoppedManually || this.activePlayback !== playback) return;
       this.activePlayback = null;
-      this.trackOffsets.set(track.src, 0);
+      this.trackOffsets.set(trackKey, 0);
       this.clearGapTimer();
 
       this.gapTimer = window.setTimeout(() => {
         this.gapTimer = null;
         if (this.muted || !this.isPlaying) return;
         const current = this.tracks[this.currentIndex];
-        if (!current || current.src !== track.src) return;
+        if (!current || current.id !== track.id) return;
 
         if (this.autoSync && track.chapters.includes('finale')) {
           this.startBufferPlayback(track, buffer);
@@ -365,7 +399,9 @@ class SoundEngine {
 
     const scheduleNext = () => {
       const current = this.tracks[this.currentIndex];
-      const hasCustom = current ? this.bufferCache.get(current.src) instanceof AudioBuffer : false;
+      const hasCustom = current?.src
+        ? this.bufferCache.get(current.src) instanceof AudioBuffer
+        : false;
       if (this.muted || !this.isPlaying || hasCustom) return;
 
       const step = pattern[this.ambientStep % pattern.length];
@@ -407,7 +443,7 @@ class SoundEngine {
     this.stopAmbientLoop();
 
     const hadPlayingPlayback = Boolean(this.activePlayback);
-    if (this.activePlayback && this.activePlayback.track.src !== track.src) {
+    if (this.activePlayback && this.activePlayback.track.id !== track.id) {
       this.fadeOutActivePlayback(SCROLL_FADE_OUT_MS);
     }
     this.emit();
@@ -419,7 +455,7 @@ class SoundEngine {
       if (nonce !== this.switchNonce || this.muted || !this.isPlaying) return;
       if (buffer) {
         this.stopAmbientLoop();
-        if (this.activePlayback?.track.src !== track.src) {
+        if (this.activePlayback?.track.id !== track.id) {
           this.startBufferPlayback(track, buffer);
         }
       } else if (track.fallbackMood) {

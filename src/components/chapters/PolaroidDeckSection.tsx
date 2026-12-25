@@ -8,6 +8,7 @@ import {
 } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Heart, Shuffle } from 'lucide-react';
 import { birthdayConfig, type PhotoMemory } from '../../data/birthdayConfig';
+import { getAssetSrc } from '../../utils/assetPreloader';
 import { soundEngine } from '../../utils/soundEngine';
 
 interface PolaroidCardProps {
@@ -67,7 +68,7 @@ function PolaroidCard({ photo, isTop, stackIndex, onSwipeOut }: PolaroidCardProp
     >
       <div className="relative h-[74%] w-full overflow-hidden rounded-xl bg-[#130D24]">
         <img
-          src={photo.src}
+          src={getAssetSrc(photo.src)}
           alt={photo.title}
           draggable={false}
           decoding="async"

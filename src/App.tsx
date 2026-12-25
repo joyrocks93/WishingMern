@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CelebrationProvider } from './components/canvas/CelebrationCanvas';
 import { StarfieldCanvas } from './components/canvas/StarfieldCanvas';
 import { FloatingMusicPlayer } from './components/FloatingMusicPlayer';
+import { PreloadGate } from './components/PreloadGate';
 import { BirthdayCakeSection } from './components/chapters/BirthdayCakeSection';
 import { ConstellationSection } from './components/chapters/ConstellationSection';
 import { FinaleLanternSection } from './components/chapters/FinaleLanternSection';
@@ -114,6 +115,7 @@ function StoryExperience() {
 }
 
 export function App() {
+  const [assetsReady, setAssetsReady] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
 
   return (
@@ -123,7 +125,9 @@ export function App() {
           <StarfieldCanvas />
 
           <AnimatePresence mode="wait">
-            {!unlocked ? (
+            {!assetsReady ? (
+              <PreloadGate key="preload" onReady={() => setAssetsReady(true)} />
+            ) : !unlocked ? (
               <LockScreen key="lock" onUnlock={() => setUnlocked(true)} />
             ) : (
               <StoryExperience key="story" />
