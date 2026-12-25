@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Camera, CheckCircle2, CloudUpload, Download, Video, X } from 'lucide-react';
+import {
+  AlertCircle,
+  Camera,
+  CheckCircle2,
+  CloudUpload,
+  Download,
+  RefreshCw,
+  Video,
+  X,
+} from 'lucide-react';
 import { birthdayConfig } from '../data/birthdayConfig';
 import { reactionManager, type QueueStatus } from '../utils/reactionStore';
 
@@ -295,21 +304,16 @@ export function ReactionRecorder() {
         {/* Hidden video element bound cleanly to stream */}
         <video ref={videoRef} autoPlay muted playsInline className="hidden" />
 
-        {/* Subtle Offline / Upload / Error Status */}
+        {/* Subtle Offline / Upload Status Pill */}
         {(queueStatus.uploading ||
           queueStatus.pendingCount > 0 ||
-          queueStatus.uploadedCount > 0 ||
-          queueStatus.lastError) && (
+          queueStatus.uploadedCount > 0) && (
           <div className="glass-pill flex max-w-[175px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] text-[#F3D5C0]/85">
             {queueStatus.uploading ? (
               <>
                 <CloudUpload className="h-3 w-3 shrink-0 animate-bounce text-[#F6D365]" />
                 <span className="truncate">Saving… ({queueStatus.pendingCount})</span>
               </>
-            ) : queueStatus.lastError ? (
-              <span className="truncate text-[#E8B4B8]" title={queueStatus.lastError}>
-                {queueStatus.lastError}
-              </span>
             ) : queueStatus.pendingCount > 0 ? (
               driveUploadUrl ? (
                 <>
@@ -332,6 +336,49 @@ export function ReactionRecorder() {
                 <span className="truncate">Saved ✨</span>
               </>
             )}
+          </div>
+        )}
+
+        {/* Full Error Debug Box (for finding and fixing upload issues) */}
+        {queueStatus.lastError && (
+          <div className="glass-card w-[275px] rounded-2xl border border-rose-400/40 bg-[#1A0D18]/90 p-3 text-left text-[11px] text-[#FAF5F0] shadow-xl sm:w-[320px]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-rose-300">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>Upload Error</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => reactionManager.clearError()}
+                aria-label="Dismiss error"
+                className="rounded-full p-0.5 text-[#F3D5C0]/70 hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="mt-1.5 break-words leading-relaxed text-[#F3D5C0]/90">
+              {queueStatus.lastError}
+            </p>
+            <div className="mt-2.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void reactionManager.processQueue()}
+                className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#E8B4B8] to-[#F6D365] px-3 py-1 text-[10px] font-semibold text-[#090714]"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry Upload
+              </button>
+              {queueStatus.pendingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void downloadSavedLocally()}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[10px] text-[#F3D5C0]"
+                >
+                  <Download className="h-3 w-3" />
+                  Save Copy
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

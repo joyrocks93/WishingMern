@@ -72,17 +72,15 @@ async function deleteClip(id: string): Promise<void> {
   });
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = res.indexOf(',');
-      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
+  }
+  return window.btoa(parts.join(''));
 }
 
 class ReactionUploadManager {
@@ -157,6 +155,11 @@ class ReactionUploadManager {
     }
   }
 
+  clearError() {
+    this.status.lastError = null;
+    this.emit();
+  }
+
   async processQueue() {
     if (this.isProcessing) return;
     const uploadUrl = birthdayConfig.reactionRecorder.driveUploadUrl.trim();
@@ -178,9 +181,10 @@ class ReactionUploadManager {
         }
 
         const base64 = await blobToBase64(clip.blob);
+        const cleanMime = clip.mimeType.split(';')[0].trim() || 'video/webm';
         const payload = JSON.stringify({
           filename: clip.filename,
-          mimeType: clip.mimeType,
+          mimeType: cleanMime,
           base64,
         });
 
