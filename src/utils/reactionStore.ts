@@ -192,11 +192,24 @@ class ReactionUploadManager {
             body: payload,
             redirect: 'follow',
           });
+          const bodyText = await res.text();
           if (!res.ok) {
             throw new Error(`Upload returned ${res.status}`);
           }
+          // Verify Apps Script actually returned { ok: true } instead of a Google login/error HTML page
+          let parsed: { ok?: boolean; error?: string } | null = null;
+          try {
+            parsed = JSON.parse(bodyText) as { ok?: boolean; error?: string };
+          } catch {
+            throw new Error(
+              'Drive script returned HTML instead of JSON — check "Who has access: Anyone" in Apps Script.'
+            );
+          }
+          if (!parsed?.ok) {
+            throw new Error(parsed?.error || 'Drive upload failed inside Apps Script.');
+          }
         } catch (err) {
-          // If browser blocks reading cross-origin redirect response, fallback to no-cors POST
+          // Only fallback to no-cors on an actual browser TypeError (opaque CORS redirect)
           if (err instanceof TypeError) {
             await fetch(uploadUrl, {
               method: 'POST',
@@ -214,8 +227,11 @@ class ReactionUploadManager {
         this.status.pendingCount = Math.max(0, this.status.pendingCount - 1);
         this.emit();
       }
-    } catch {
-      this.status.lastError = 'Saved offline on phone — will retry automatically.';
+    } catch (err) {
+      this.status.lastError =
+        err instanceof Error
+          ? err.message
+          : 'Saved offline on phone — will retry automatically.';
     } finally {
       this.isProcessing = false;
       this.status.uploading = false;

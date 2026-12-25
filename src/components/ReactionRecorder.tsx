@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Camera, CheckCircle2, CloudUpload, Download, Square, Video, X } from 'lucide-react';
+import { Camera, CheckCircle2, CloudUpload, Download, Video, X } from 'lucide-react';
 import { birthdayConfig } from '../data/birthdayConfig';
 import { reactionManager, type QueueStatus } from '../utils/reactionStore';
 
@@ -30,9 +30,9 @@ export function ReactionRecorder() {
   const { enabled, driveUploadUrl, maxSegmentSeconds } = birthdayConfig.reactionRecorder;
 
   const [promptVisible, setPromptVisible] = useState(enabled);
+  const [starting, setStarting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [showPreview, setShowPreview] = useState(false);
   const [camError, setCamError] = useState<string | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueStatus>({
     pendingCount: 0,
@@ -78,7 +78,6 @@ export function ReactionRecorder() {
       streamRef.current = null;
     }
     setRecording(false);
-    setShowPreview(false);
   }, []);
 
   const startSegment = useCallback(
@@ -90,7 +89,12 @@ export function ReactionRecorder() {
       };
       if (mimeType) options.mimeType = mimeType;
 
-      const recorder = new MediaRecorder(stream, options);
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(stream, options);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
       recorderRef.current = recorder;
 
       recorder.ondataavailable = (ev) => {
@@ -126,8 +130,44 @@ export function ReactionRecorder() {
     [maxSegmentSeconds]
   );
 
+  const requestCameraStream = async (): Promise<MediaStream> => {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: 'user',
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: true,
+      });
+    } catch (firstErr) {
+      const name = firstErr instanceof DOMException ? firstErr.name : '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        throw firstErr;
+      }
+      try {
+        return await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      } catch (secondErr) {
+        const secondName = secondErr instanceof DOMException ? secondErr.name : '';
+        if (secondName === 'NotAllowedError' || secondName === 'SecurityError') {
+          throw secondErr;
+        }
+        return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+    }
+  };
+
   const startRecording = async () => {
+    if (starting) return;
     setCamError(null);
+
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setCamError(
+        'Camera permission requires HTTPS (or localhost). It will prompt normally on your Vercel https:// link.'
+      );
+      return;
+    }
+
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
@@ -138,15 +178,9 @@ export function ReactionRecorder() {
       return;
     }
 
+    setStarting(true);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 640 },
-          height: { ideal: 480 },
-        },
-        audio: true,
-      });
+      const stream = await requestCameraStream();
 
       streamRef.current = stream;
       const mime = getSupportedMimeType();
@@ -166,9 +200,21 @@ export function ReactionRecorder() {
       }, 1000);
 
       startSegment(stream, mime);
-    } catch {
-      setCamError('Camera permission was declined—no worries, enjoy your surprise!');
-      setPromptVisible(false);
+    } catch (err) {
+      const errName = err instanceof DOMException ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'SecurityError') {
+        setCamError(
+          'Camera is blocked in browser settings—tap the lock/site-settings icon in your address bar to Allow Camera, then tap Retry.'
+        );
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setCamError('No camera was detected on this device.');
+      } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+        setCamError('Camera is currently in use by another app. Close it and tap Retry.');
+      } else {
+        setCamError('Could not start camera on this browser. Tap Maybe Later to continue.');
+      }
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -184,81 +230,91 @@ export function ReactionRecorder() {
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
+  // Automatically flush a complete playable clip when switching tabs or leaving, and resume on return
   useEffect(() => {
-    if (showPreview && videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-    }
-  }, [showPreview]);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (recorderRef.current?.state === 'recording') {
+          keepRotatingRef.current = false;
+          recorderRef.current.stop();
+        }
+      } else if (
+        document.visibilityState === 'visible' &&
+        streamRef.current &&
+        streamRef.current.active &&
+        (!recorderRef.current || recorderRef.current.state === 'inactive')
+      ) {
+        keepRotatingRef.current = true;
+        startSegment(streamRef.current, mimeTypeRef.current);
+      }
+    };
+    const flushOnUnload = () => {
+      if (recorderRef.current?.state === 'recording') {
+        keepRotatingRef.current = false;
+        recorderRef.current.stop();
+      }
+    };
 
-  useEffect(() => {
-    return () => stopStream();
-  }, [stopStream]);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', flushOnUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', flushOnUnload);
+      stopStream();
+    };
+  }, [startSegment, stopStream]);
 
   if (!enabled) return null;
 
   return (
     <>
-      {/* Top-Left Compact Camera / Sync Pill */}
-      <div className="fixed top-4 left-4 z-40 flex flex-col items-start gap-2">
+      {/* Top-Left Ultra-Minimal Camera / Sync Pill (No congested buttons) */}
+      <div className="fixed top-4 left-4 z-40 flex flex-col items-start gap-1.5">
         {recording ? (
-          <div className="glass-pill flex items-center gap-2 rounded-full py-1.5 pr-2.5 pl-2.5 text-xs text-[#FAF5F0]">
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
-            <span className="font-mono text-[11px] tabular-nums">{formatTimer(elapsedSec)}</span>
-
-            <button
-              type="button"
-              onClick={() => setShowPreview((v) => !v)}
-              className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-[#F3D5C0]"
-            >
-              {showPreview ? 'Hide' : 'View'}
-            </button>
-
-            <button
-              type="button"
-              onClick={stopStream}
-              aria-label="Stop and save reaction recording"
-              className="flex items-center gap-1 rounded-full bg-rose-500/85 px-2.5 py-1 text-[10px] font-semibold text-white transition active:scale-95"
-            >
-              <Square className="h-2.5 w-2.5 fill-white" />
-              Save
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={stopStream}
+            title="Tap to stop reaction recording"
+            aria-label="Recording reaction — tap to stop"
+            className="glass-pill flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[11px] text-[#FAF5F0] transition hover:border-rose-400/50"
+          >
+            <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
+            <span className="font-mono text-[10px] tabular-nums">{formatTimer(elapsedSec)}</span>
+          </button>
         ) : (
           <button
             type="button"
             onClick={() => setPromptVisible(true)}
             aria-label="Open birthday reaction camera"
-            className="glass-pill flex items-center gap-1.5 rounded-full px-3 py-2 text-[11px] font-medium text-[#F3D5C0] transition hover:border-[#E8B4B8]/50"
+            className="glass-pill flex items-center gap-1.5 rounded-full px-2.5 py-2 text-[11px] font-medium text-[#F3D5C0] transition hover:border-[#E8B4B8]/50"
           >
             <Camera className="h-3.5 w-3.5 text-[#E8B4B8]" />
-            <span className="hidden sm:inline">Reaction Cam</span>
           </button>
         )}
 
-        {/* Live Tiny Self-View Preview (only if toggled) */}
-        {recording && showPreview && (
-          <video
-            ref={videoRef}
-            autoPlay
-            muted
-            playsInline
-            className="h-28 w-20 rounded-2xl border border-[#E8B4B8]/40 object-cover shadow-xl"
-          />
-        )}
+        {/* Hidden video element bound cleanly to stream */}
+        <video ref={videoRef} autoPlay muted playsInline className="hidden" />
 
-        {/* Offline / Upload Status Indicator */}
-        {(queueStatus.uploading || queueStatus.pendingCount > 0 || queueStatus.uploadedCount > 0) && (
-          <div className="glass-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] text-[#F3D5C0]/85">
+        {/* Subtle Offline / Upload / Error Status */}
+        {(queueStatus.uploading ||
+          queueStatus.pendingCount > 0 ||
+          queueStatus.uploadedCount > 0 ||
+          queueStatus.lastError) && (
+          <div className="glass-pill flex max-w-[175px] items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] text-[#F3D5C0]/85">
             {queueStatus.uploading ? (
               <>
-                <CloudUpload className="h-3 w-3 animate-bounce text-[#F6D365]" />
-                <span>Saving reaction… ({queueStatus.pendingCount} left)</span>
+                <CloudUpload className="h-3 w-3 shrink-0 animate-bounce text-[#F6D365]" />
+                <span className="truncate">Saving… ({queueStatus.pendingCount})</span>
               </>
+            ) : queueStatus.lastError ? (
+              <span className="truncate text-[#E8B4B8]" title={queueStatus.lastError}>
+                {queueStatus.lastError}
+              </span>
             ) : queueStatus.pendingCount > 0 ? (
               driveUploadUrl ? (
                 <>
-                  <CloudUpload className="h-3 w-3 text-[#E8B4B8]" />
-                  <span>{queueStatus.pendingCount} queued offline</span>
+                  <CloudUpload className="h-3 w-3 shrink-0 text-[#E8B4B8]" />
+                  <span className="truncate">{queueStatus.pendingCount} queued</span>
                 </>
               ) : (
                 <button
@@ -266,14 +322,14 @@ export function ReactionRecorder() {
                   onClick={() => void downloadSavedLocally()}
                   className="flex items-center gap-1 text-[#F6D365] underline"
                 >
-                  <Download className="h-3 w-3" />
-                  Save Video ({queueStatus.pendingCount})
+                  <Download className="h-3 w-3 shrink-0" />
+                  Save ({queueStatus.pendingCount})
                 </button>
               )
             ) : (
               <>
-                <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                <span>Reaction saved ✨</span>
+                <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                <span className="truncate">Saved ✨</span>
               </>
             )}
           </div>
@@ -317,16 +373,25 @@ export function ReactionRecorder() {
                 automatically once you have signal.
               </p>
 
-              {camError && <p className="mt-2.5 text-[11px] text-[#E8B4B8]">{camError}</p>}
+              {camError && (
+                <p className="mt-3 rounded-xl border border-[#E8B4B8]/30 bg-[#E8B4B8]/10 px-3 py-2 text-[11px] leading-relaxed text-[#F3D5C0]">
+                  {camError}
+                </p>
+              )}
 
               <div className="mt-5 flex flex-col gap-2.5">
                 <button
                   type="button"
+                  disabled={starting}
                   onClick={() => void startRecording()}
-                  className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#E8B4B8] to-[#F6D365] px-5 py-2.5 text-xs font-semibold text-[#090714] shadow-md transition active:scale-95"
+                  className="inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#E8B4B8] to-[#F6D365] px-5 py-2.5 text-xs font-semibold text-[#090714] shadow-md transition active:scale-95 disabled:opacity-60"
                 >
                   <Camera className="h-3.5 w-3.5" />
-                  Yes, Record My Reaction ❤️
+                  {starting
+                    ? 'Opening Camera…'
+                    : camError
+                      ? 'Retry Camera Permission'
+                      : 'Yes, Record My Reaction ❤️'}
                 </button>
                 <button
                   type="button"

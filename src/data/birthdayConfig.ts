@@ -627,7 +627,7 @@ export const birthdayConfig: BirthdayConfig = {
   reactionRecorder: {
     enabled: true,
     // Paste your Google Apps Script Web App URL here after following GOOGLE_DRIVE_SETUP.md
-    driveUploadUrl: 'https://script.google.com/macros/s/AKfycbyzHYhxXoeuD0cLVKIuBNo0-NmGPVccdx9xFCRAVWLfOBW9nF-NHUd2iJFYNYyw5Gim/exec',
-    maxSegmentSeconds: 60,
+    driveUploadUrl: 'https://script.google.com/macros/s/AKfycbwvTIP5WHozVyfBq1ZzcwTCdyPhU-2g_0AJ8pceKUEBWkf-eUXlCSuGG1rqSD4O95os/exec',
+    maxSegmentSeconds: 25,
   },
 };
