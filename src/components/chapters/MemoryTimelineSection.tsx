@@ -1,18 +1,41 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useScroll, useSpring } from 'framer-motion';
-import { MapPin, Maximize2, X } from 'lucide-react';
-import { birthdayConfig, type PhotoMemory } from '../../data/birthdayConfig';
+import { ChevronLeft, ChevronRight, MapPin, Maximize2, X } from 'lucide-react';
+import { birthdayConfig, type PhotoEra, type PhotoMemory } from '../../data/birthdayConfig';
 import { soundEngine } from '../../utils/soundEngine';
+
+const ERA_FILTERS: Array<'All' | PhotoEra> = [
+  'All',
+  'Through The Years',
+  'Jan–Feb 2026',
+  'May–Sep 2026',
+  'Oct–Dec 2026',
+];
 
 export function MemoryTimelineSection() {
   const sectionRef = useRef<HTMLElement | null>(null);
-  const [selected, setSelected] = useState<PhotoMemory | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [activeEra, setActiveEra] = useState<'All' | PhotoEra>('All');
+
+  const filteredPhotos = useMemo(() => {
+    if (activeEra === 'All') return birthdayConfig.photos;
+    return birthdayConfig.photos.filter((p) => p.era === activeEra);
+  }, [activeEra]);
+
+  const selected: PhotoMemory | null =
+    selectedIndex !== null ? filteredPhotos[selectedIndex] ?? null : null;
 
   const { scrollYProgress } = useScroll({
     target: sectionRef,
     offset: ['start 75%', 'end 80%'],
   });
   const spineScale = useSpring(scrollYProgress, { stiffness: 120, damping: 24 });
+
+  const stepSelected = (dir: number) => {
+    if (selectedIndex === null || filteredPhotos.length === 0) return;
+    soundEngine.playChime(dir > 0 ? 4 : 1);
+    setSelectedIndex((selectedIndex + dir + filteredPhotos.length) % filteredPhotos.length);
+  };
 
   return (
     <section id="timeline" ref={sectionRef} className="relative px-5 py-20 sm:py-28">
@@ -25,18 +48,47 @@ export function MemoryTimelineSection() {
           className="text-center"
         >
           <span className="text-[11px] font-medium tracking-[0.25em] text-[#E8B4B8] uppercase">
-            Chapter III • Our Story In Frames
+            Chapter III • {birthdayConfig.photos.length} Frames Through Time
           </span>
           <h2 className="mt-2 font-serif text-4xl font-semibold text-[#FAF5F0] sm:text-5xl">
             Every Memory Has a Home
           </h2>
           <p className="mt-2 text-sm text-[#F3D5C0]/75">
-            Tap any photo to open it up close.
+            From five years ago all the way to today—tap any photo to open it up close.
           </p>
         </motion.div>
 
+        {/* Era Quick Filter Pills */}
+        <div className="mt-6 flex items-center justify-start gap-2 overflow-x-auto pb-2 no-scrollbar sm:justify-center">
+          {ERA_FILTERS.map((era) => {
+            const count =
+              era === 'All'
+                ? birthdayConfig.photos.length
+                : birthdayConfig.photos.filter((p) => p.era === era).length;
+            const active = activeEra === era;
+            return (
+              <button
+                key={era}
+                type="button"
+                onClick={() => {
+                  soundEngine.playChime(2);
+                  setActiveEra(era);
+                  setSelectedIndex(null);
+                }}
+                className={`shrink-0 rounded-full border px-3.5 py-1.5 text-[11px] font-medium transition ${
+                  active
+                    ? 'border-[#F6D365]/60 bg-gradient-to-r from-[#E8B4B8]/25 to-[#F6D365]/20 text-[#FAF5F0]'
+                    : 'border-white/10 bg-white/[0.04] text-[#F3D5C0]/75 hover:border-[#E8B4B8]/35'
+                }`}
+              >
+                {era} ({count})
+              </button>
+            );
+          })}
+        </div>
+
         {/* Timeline Spine + Cards */}
-        <div className="relative mt-12 pl-7 sm:pl-0">
+        <div className="relative mt-10 pl-7 sm:pl-0">
           {/* Background track */}
           <div
             aria-hidden="true"
@@ -50,15 +102,15 @@ export function MemoryTimelineSection() {
           />
 
           <div className="space-y-10 sm:space-y-14">
-            {birthdayConfig.photos.map((photo, index) => {
+            {filteredPhotos.map((photo, index) => {
               const isLeft = index % 2 === 0;
               return (
                 <motion.div
                   key={photo.id}
-                  initial={{ opacity: 0, y: 32 }}
+                  initial={{ opacity: 0, y: 28 }}
                   whileInView={{ opacity: 1, y: 0 }}
-                  viewport={{ once: true, amount: 0.2 }}
-                  transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                  viewport={{ once: true, amount: 0.12 }}
+                  transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
                   className={`relative flex flex-col sm:flex-row ${
                     isLeft ? 'sm:justify-start' : 'sm:justify-end'
                   }`}
@@ -78,22 +130,26 @@ export function MemoryTimelineSection() {
                     whileTap={{ scale: 0.98 }}
                     onClick={() => {
                       soundEngine.playChime(index);
-                      setSelected(photo);
+                      setSelectedIndex(index);
                     }}
                     className="glass-card group w-full overflow-hidden rounded-3xl text-left transition hover:border-[#E8B4B8]/45 sm:w-[46%]"
                   >
-                    <div className="relative aspect-[4/3] w-full overflow-hidden">
-                      <motion.img
-                        layoutId={`timeline-img-${photo.id}`}
+                    <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#130D24]">
+                      <img
                         src={photo.src}
                         alt={photo.title}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
                       />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090714]/85 via-transparent to-transparent" />
+                      <span className="absolute top-3 left-3 rounded-full bg-black/50 px-2.5 py-0.5 text-[10px] font-medium text-[#FAF5F0]/85 backdrop-blur-md">
+                        #{index + 1}
+                      </span>
                       <span className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-[#FAF5F0] backdrop-blur-md">
                         <Maximize2 className="h-3.5 w-3.5" />
                       </span>
-                      <span className="absolute bottom-3 left-3.5 font-hand text-lg text-[#F6D365]">
+                      <span className="absolute bottom-3 left-3.5 font-hand text-xl text-[#F6D365]">
                         {photo.date}
                       </span>
                     </div>
@@ -118,39 +174,61 @@ export function MemoryTimelineSection() {
         </div>
       </div>
 
-      {/* Lightbox Modal */}
+      {/* Lightbox Modal with Prev / Next */}
       <AnimatePresence>
-        {selected && (
+        {selected && selectedIndex !== null && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => setSelected(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
+            onClick={() => setSelectedIndex(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-md"
           >
             <motion.div
-              initial={{ scale: 0.92, opacity: 0 }}
+              key={selected.id}
+              initial={{ scale: 0.94, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.92, opacity: 0 }}
+              exit={{ scale: 0.94, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
               className="glass-card relative w-full max-w-md overflow-hidden rounded-3xl"
             >
-              <button
-                type="button"
-                onClick={() => setSelected(null)}
-                aria-label="Close photo"
-                className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-[#FAF5F0] backdrop-blur-md transition hover:bg-black/80"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="absolute top-3 right-3 left-3 z-10 flex items-center justify-between">
+                <span className="rounded-full bg-black/60 px-3 py-1 text-[11px] font-medium text-[#FAF5F0] backdrop-blur-md">
+                  {selectedIndex + 1} / {filteredPhotos.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIndex(null)}
+                  aria-label="Close photo"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-[#FAF5F0] backdrop-blur-md transition hover:bg-black/80"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
-              <div className="aspect-[3/4] max-h-[60dvh] w-full overflow-hidden">
-                <motion.img
-                  layoutId={`timeline-img-${selected.id}`}
+              <div className="relative aspect-[3/4] max-h-[60dvh] w-full overflow-hidden bg-[#090714]">
+                <img
                   src={selected.src}
                   alt={selected.title}
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-contain"
                 />
+
+                <button
+                  type="button"
+                  onClick={() => stepSelected(-1)}
+                  aria-label="Previous photo"
+                  className="absolute top-1/2 left-2.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-[#FAF5F0] backdrop-blur-md transition hover:bg-black/80"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepSelected(1)}
+                  aria-label="Next photo"
+                  className="absolute top-1/2 right-2.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-[#FAF5F0] backdrop-blur-md transition hover:bg-black/80"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
               </div>
 
               <div className="p-5">

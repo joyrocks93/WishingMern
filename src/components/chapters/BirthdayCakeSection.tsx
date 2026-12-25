@@ -1,22 +1,43 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Flame, Mic, MicOff, RotateCcw, Sparkles, Wind } from 'lucide-react';
+import { Mic, RotateCcw, Sparkles, Wind } from 'lucide-react';
 import { soundEngine } from '../../utils/soundEngine';
 import { useCelebration } from '../canvas/CelebrationCanvas';
 
 const INITIAL_CANDLES = [true, true, true, true, true];
+type MicStatus = 'idle' | 'requesting' | 'listening' | 'fallback';
 
 export function BirthdayCakeSection() {
   const { launchFireworks, launchConfetti } = useCelebration();
   const [lit, setLit] = useState<boolean[]>(INITIAL_CANDLES);
   const [wished, setWished] = useState(false);
-  const [micActive, setMicActive] = useState(false);
-  const [micError, setMicError] = useState<string | null>(null);
+  const [micStatus, setMicStatus] = useState<MicStatus>('idle');
+  const [breathLevel, setBreathLevel] = useState(0);
+
+  const sectionRef = useRef<HTMLElement | null>(null);
   const swipeStartX = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
+  const autoTriedRef = useRef(false);
 
   const litCount = lit.filter(Boolean).length;
+
+  const stopMic = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setBreathLevel(0);
+  }, []);
 
   const blowOutCandle = (index: number) => {
     setLit((prev) => {
@@ -28,9 +49,86 @@ export function BirthdayCakeSection() {
     });
   };
 
-  const blowOutAll = () => {
+  const blowOutAll = useCallback(() => {
     setLit([false, false, false, false, false]);
-  };
+  }, []);
+
+  const startMic = useCallback(async () => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setMicStatus('fallback');
+      return;
+    }
+
+    stopMic();
+    setMicStatus('requesting');
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const audioCtx = new AudioContext();
+      audioCtxRef.current = audioCtx;
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      setMicStatus('listening');
+
+      let consecutiveHits = 0;
+
+      const detectBlow = () => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        setBreathLevel(Math.min(100, Math.round((avg / 50) * 100)));
+
+        if (avg > 45) {
+          consecutiveHits += 1;
+          if (consecutiveHits >= 2) {
+            blowOutAll();
+            return;
+          }
+        } else {
+          consecutiveHits = 0;
+        }
+        rafRef.current = window.requestAnimationFrame(detectBlow);
+      };
+
+      rafRef.current = window.requestAnimationFrame(detectBlow);
+    } catch {
+      stopMic();
+      setMicStatus('fallback');
+    }
+  }, [blowOutAll, stopMic]);
+
+  // Automatically engage mic when Kolu scrolls to the cake chapter
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || wished) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry?.isIntersecting && !autoTriedRef.current && !wished) {
+          autoTriedRef.current = true;
+          void startMic();
+        }
+      },
+      { threshold: 0.4 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [startMic, wished]);
 
   useEffect(() => {
     if (litCount === 0 && !wished) {
@@ -40,67 +138,21 @@ export function BirthdayCakeSection() {
       launchFireworks(6);
       launchConfetti();
     }
-  }, [litCount, wished, launchFireworks, launchConfetti]);
+  }, [litCount, wished, stopMic, launchFireworks, launchConfetti]);
 
   const relight = () => {
     setLit(INITIAL_CANDLES);
     setWished(false);
     soundEngine.playChime(0);
-  };
-
-  const stopMic = () => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setMicActive(false);
-  };
-
-  const toggleMic = async () => {
-    if (micActive) {
-      stopMic();
-      return;
-    }
-    setMicError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const audioCtx = new AudioContext();
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-
-      const data = new Uint8Array(analyser.frequencyBinCount);
-      setMicActive(true);
-
-      const detectBlow = () => {
-        analyser.getByteFrequencyData(data);
-        const avg = data.reduce((a, b) => a + b, 0) / data.length;
-        if (avg > 42) {
-          blowOutAll();
-          void audioCtx.close();
-          return;
-        }
-        rafRef.current = window.requestAnimationFrame(detectBlow);
-      };
-      rafRef.current = window.requestAnimationFrame(detectBlow);
-    } catch {
-      setMicError('Mic access unavailable—just tap or swipe across the flames!');
-      setMicActive(false);
-    }
+    void startMic();
   };
 
   useEffect(() => {
     return () => stopMic();
-  }, []);
+  }, [stopMic]);
 
   return (
-    <section id="cake" className="relative px-5 py-20 sm:py-28">
+    <section id="cake" ref={sectionRef} className="relative px-5 py-20 sm:py-28">
       <div className="mx-auto max-w-lg text-center">
         <motion.div
           initial={{ opacity: 0, y: 24 }}
@@ -117,7 +169,11 @@ export function BirthdayCakeSection() {
           <p className="mt-2 text-sm text-[#F3D5C0]/75">
             {wished
               ? 'Your wish is officially on its way to the stars ✨'
-              : 'Tap each flame, swipe across the cake, or blow into your mic!'}
+              : micStatus === 'listening'
+                ? 'Take a breath and blow into your phone’s mic to make your wish!'
+                : micStatus === 'fallback'
+                  ? 'Tap each flame, swipe across the cake, or use the button below.'
+                  : 'Close your eyes, make a wish, and blow toward your screen…'}
           </p>
         </motion.div>
 
@@ -255,7 +311,7 @@ export function BirthdayCakeSection() {
             </svg>
           </div>
 
-          {/* Wish Banner or Controls */}
+          {/* Wish Banner, Live Mic Status, or Fallback Controls */}
           <AnimatePresence mode="wait">
             {wished ? (
               <motion.div
@@ -279,53 +335,69 @@ export function BirthdayCakeSection() {
                   </button>
                 </div>
               </motion.div>
-            ) : (
+            ) : micStatus === 'listening' ? (
               <motion.div
-                key="controls"
+                key="mic-listening"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="mt-5 flex flex-col items-center gap-2.5"
+              >
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#F6D365]/40 bg-[#F6D365]/12 px-4 py-2 text-xs font-medium text-[#FAF5F0]">
+                  <Mic className="h-3.5 w-3.5 animate-pulse text-[#F6D365]" />
+                  <span>Listening… blow into your mic!</span>
+                  {/* Live breath meter */}
+                  <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#E8B4B8] to-[#F6D365] transition-all duration-75"
+                      style={{ width: `${Math.max(8, breathLevel)}%` }}
+                    />
+                  </div>
+                </div>
+                <span className="text-[11px] text-[#F3D5C0]/55">
+                  (Or swipe across the cake / tap each flame)
+                </span>
+              </motion.div>
+            ) : micStatus === 'fallback' ? (
+              <motion.div
+                key="fallback-controls"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                className="mt-5 flex flex-wrap items-center justify-center gap-2.5"
+                className="mt-5 flex flex-col items-center gap-2.5"
               >
                 <button
                   type="button"
                   onClick={blowOutAll}
-                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#E8B4B8] to-[#F6D365] px-4 py-2 text-xs font-semibold text-[#090714] shadow-md transition active:scale-95"
+                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#E8B4B8] to-[#F6D365] px-5 py-2.5 text-xs font-semibold text-[#090714] shadow-md transition active:scale-95"
                 >
                   <Wind className="h-3.5 w-3.5" />
-                  Blow All ({litCount} left)
+                  Blow Out Candles ({litCount} left)
                 </button>
-
                 <button
                   type="button"
-                  onClick={toggleMic}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition ${
-                    micActive
-                      ? 'border-[#F6D365] bg-[#F6D365]/20 text-[#F6D365]'
-                      : 'border-white/15 bg-white/5 text-[#FAF5F0]/85 hover:border-[#E8B4B8]/40'
-                  }`}
+                  onClick={() => void startMic()}
+                  className="inline-flex items-center gap-1 text-[11px] text-[#E8B4B8]/80 underline underline-offset-4 hover:text-[#FAF5F0]"
                 >
-                  {micActive ? (
-                    <>
-                      <Mic className="h-3.5 w-3.5 animate-pulse" />
-                      Listening... Blow!
-                    </>
-                  ) : (
-                    <>
-                      <MicOff className="h-3.5 w-3.5 text-[#E8B4B8]" />
-                      Use Mic to Blow
-                    </>
-                  )}
+                  <Mic className="h-3 w-3" />
+                  Try microphone instead
                 </button>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="mic-requesting"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="mt-5 flex flex-col items-center gap-2"
+              >
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#E8B4B8]/30 bg-white/5 px-4 py-2 text-xs text-[#F3D5C0]">
+                  <Mic className="h-3.5 w-3.5 animate-pulse text-[#E8B4B8]" />
+                  Starting microphone… allow access to blow out candles
+                </div>
+                <span className="text-[11px] text-[#F3D5C0]/55">
+                  (Or swipe across the cake / tap any flame)
+                </span>
               </motion.div>
             )}
           </AnimatePresence>
-
-          {micError && (
-            <p className="mt-3 flex items-center justify-center gap-1 text-[11px] text-[#E8B4B8]">
-              <Flame className="h-3 w-3" />
-              {micError}
-            </p>
-          )}
         </motion.div>
       </div>
     </section>

@@ -70,6 +70,7 @@ function PolaroidCard({ photo, isTop, stackIndex, onSwipeOut }: PolaroidCardProp
           src={photo.src}
           alt={photo.title}
           draggable={false}
+          decoding="async"
           className="h-full w-full object-cover"
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />

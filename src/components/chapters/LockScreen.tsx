@@ -23,7 +23,10 @@ export function LockScreen({ onUnlock }: LockScreenProps) {
   const triggerUnlock = () => {
     if (unlocking) return;
     setUnlocking(true);
-    soundEngine.startMusic(birthdayConfig.audio.src);
+    void soundEngine.startPlaylist(
+      birthdayConfig.soundtrack.tracks,
+      birthdayConfig.soundtrack.autoSwitchByChapter
+    );
     soundEngine.playUnlockChord();
     launchFireworks(4);
     launchConfetti();

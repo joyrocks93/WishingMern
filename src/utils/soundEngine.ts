@@ -1,22 +1,165 @@
+import type { AudioTrack, FallbackMood } from '../data/birthdayConfig';
+
 /**
- * Lightweight Web Audio synthesizer + optional MP3 player.
- * Works out-of-the-box with gentle music-box chimes and celebratory chords,
- * and seamlessly plays /audio/our-song.mp3 if the user drops an MP3 in public/audio/.
+ * Multi-track Web Audio engine with in-memory MP3 decoding (AudioBufferSourceNode + GainNode).
+ * Playing decoded buffers via Web Audio API prevents browser/IDM download hijacking
+ * and enables sample-accurate fade-ins, fade-outs, and iOS-compatible volume ramps.
  */
 
-type Listener = (state: { muted: boolean; isPlaying: boolean; hasCustomTrack: boolean }) => void;
+export interface SoundState {
+  muted: boolean;
+  isPlaying: boolean;
+  hasCustomTrack: boolean;
+  tracks: AudioTrack[];
+  currentIndex: number;
+  currentTrack: AudioTrack | null;
+  autoSync: boolean;
+}
+
+type Listener = (state: SoundState) => void;
+
+interface MelodyStep {
+  freq: number;
+  harmonyFreq?: number;
+  stepMs: number;
+  durationSec?: number;
+}
+
+interface ActivePlayback {
+  track: AudioTrack;
+  source: AudioBufferSourceNode;
+  gainNode: GainNode;
+  startedCtxTime: number;
+  startOffset: number;
+  duration: number;
+  stoppedManually: boolean;
+}
+
+const SUNSHINE_MELODY: MelodyStep[] = [
+  { freq: 392.0, stepMs: 360, durationSec: 0.6 },
+  { freq: 523.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 587.33, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 740, durationSec: 1.0 },
+  { freq: 659.25, stepMs: 420, durationSec: 0.7 },
+  { freq: 659.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 587.33, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 523.25, stepMs: 420, durationSec: 0.7 },
+  { freq: 523.25, stepMs: 980, durationSec: 1.3 },
+  { freq: 523.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 587.33, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 698.46, stepMs: 740, durationSec: 1.0 },
+  { freq: 880.0, stepMs: 520, durationSec: 0.8 },
+  { freq: 880.0, stepMs: 360, durationSec: 0.6 },
+  { freq: 783.99, stepMs: 360, durationSec: 0.6 },
+  { freq: 698.46, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 1100, durationSec: 1.4 },
+  { freq: 523.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 587.33, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 698.46, stepMs: 740, durationSec: 1.0 },
+  { freq: 880.0, stepMs: 520, durationSec: 0.8 },
+  { freq: 880.0, stepMs: 360, durationSec: 0.6 },
+  { freq: 783.99, stepMs: 360, durationSec: 0.6 },
+  { freq: 698.46, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 520, durationSec: 0.8 },
+  { freq: 523.25, stepMs: 920, durationSec: 1.2 },
+  { freq: 392.0, stepMs: 360, durationSec: 0.6 },
+  { freq: 523.25, stepMs: 360, durationSec: 0.6 },
+  { freq: 587.33, stepMs: 360, durationSec: 0.6 },
+  { freq: 659.25, stepMs: 520, durationSec: 0.8 },
+  { freq: 698.46, stepMs: 480, durationSec: 0.8 },
+  { freq: 587.33, stepMs: 420, durationSec: 0.7 },
+  { freq: 587.33, stepMs: 360, durationSec: 0.6 },
+  { freq: 523.25, stepMs: 1900, durationSec: 1.8 },
+];
+
+const THOUSAND_YEARS_MELODY: MelodyStep[] = [
+  { freq: 466.16, harmonyFreq: 233.08, stepMs: 420, durationSec: 0.8 },
+  { freq: 523.25, stepMs: 420, durationSec: 0.8 },
+  { freq: 587.33, stepMs: 780, durationSec: 1.1 },
+  { freq: 587.33, harmonyFreq: 196.0, stepMs: 380, durationSec: 0.7 },
+  { freq: 523.25, stepMs: 380, durationSec: 0.7 },
+  { freq: 466.16, stepMs: 720, durationSec: 1.0 },
+  { freq: 392.0, harmonyFreq: 155.56, stepMs: 400, durationSec: 0.8 },
+  { freq: 466.16, stepMs: 400, durationSec: 0.8 },
+  { freq: 523.25, stepMs: 420, durationSec: 0.8 },
+  { freq: 466.16, harmonyFreq: 174.61, stepMs: 960, durationSec: 1.3 },
+  { freq: 349.23, stepMs: 360, durationSec: 0.6 },
+  { freq: 392.0, stepMs: 360, durationSec: 0.6 },
+  { freq: 466.16, harmonyFreq: 233.08, stepMs: 460, durationSec: 0.8 },
+  { freq: 523.25, stepMs: 380, durationSec: 0.7 },
+  { freq: 587.33, stepMs: 460, durationSec: 0.9 },
+  { freq: 466.16, harmonyFreq: 196.0, stepMs: 820, durationSec: 1.1 },
+  { freq: 587.33, harmonyFreq: 155.56, stepMs: 380, durationSec: 0.7 },
+  { freq: 622.25, stepMs: 380, durationSec: 0.7 },
+  { freq: 698.46, stepMs: 520, durationSec: 0.9 },
+  { freq: 587.33, stepMs: 520, durationSec: 0.9 },
+  { freq: 392.0, harmonyFreq: 174.61, stepMs: 360, durationSec: 0.7 },
+  { freq: 466.16, stepMs: 360, durationSec: 0.7 },
+  { freq: 523.25, stepMs: 400, durationSec: 0.8 },
+  { freq: 587.33, stepMs: 460, durationSec: 0.9 },
+  { freq: 466.16, harmonyFreq: 233.08, stepMs: 960, durationSec: 1.3 },
+  { freq: 349.23, stepMs: 360, durationSec: 0.6 },
+  { freq: 392.0, stepMs: 360, durationSec: 0.6 },
+  { freq: 466.16, harmonyFreq: 155.56, stepMs: 420, durationSec: 0.8 },
+  { freq: 523.25, stepMs: 380, durationSec: 0.7 },
+  { freq: 587.33, harmonyFreq: 174.61, stepMs: 480, durationSec: 0.9 },
+  { freq: 523.25, stepMs: 420, durationSec: 0.8 },
+  { freq: 466.16, harmonyFreq: 233.08, stepMs: 2000, durationSec: 1.9 },
+];
+
+const MOOD_PATTERNS: Record<FallbackMood, MelodyStep[]> = {
+  sunshine: SUNSHINE_MELODY,
+  thousandYears: THOUSAND_YEARS_MELODY,
+  serenade: [523.25, 659.25, 783.99, 987.77, 880.0, 659.25].map((freq) => ({
+    freq,
+    stepMs: 2100,
+    durationSec: 1.5,
+  })),
+  twinkle: [587.33, 698.46, 880.0, 1046.5, 880.0, 698.46].map((freq) => ({
+    freq,
+    stepMs: 1850,
+    durationSec: 1.4,
+  })),
+  waltz: [440.0, 523.25, 659.25, 783.99, 659.25, 587.33].map((freq) => ({
+    freq,
+    stepMs: 2350,
+    durationSec: 1.6,
+  })),
+  lantern: [493.88, 659.25, 783.99, 987.77, 1174.66, 987.77].map((freq) => ({
+    freq,
+    stepMs: 2000,
+    durationSec: 1.5,
+  })),
+};
+
+const TARGET_VOLUME = 0.5;
+const SCROLL_FADE_OUT_MS = 550;
+const SCROLL_GAP_MS = 80;
+const SCROLL_FADE_IN_MS = 550;
+const END_FADE_SEC = 1.4;
+const END_GAP_MS = 700;
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  private audioEl: HTMLAudioElement | null = null;
+  private activePlayback: ActivePlayback | null = null;
+  private bufferCache = new Map<string, AudioBuffer | null>();
+  private loadingPromises = new Map<string, Promise<AudioBuffer | null>>();
+  private trackOffsets = new Map<string, number>();
+  private tracks: AudioTrack[] = [];
+  private currentIndex = 0;
   private muted = false;
   private isPlaying = false;
-  private hasCustomTrack = false;
-  private customTrackChecked = false;
+  private autoSync = true;
   private ambientTimer: number | null = null;
+  private ambientStep = 0;
+  private gapTimer: number | null = null;
   private listeners = new Set<Listener>();
+  private switchNonce = 0;
+  private lastChapterId: string | null = null;
 
-  // Pentatonic scale frequencies (C major / A minor warm celesta range)
   private scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66];
 
   subscribe(fn: Listener) {
@@ -27,11 +170,19 @@ class SoundEngine {
     };
   }
 
-  getState() {
+  getState(): SoundState {
+    const currentTrack = this.tracks[this.currentIndex] ?? null;
+    const hasCustomTrack = currentTrack
+      ? this.bufferCache.get(currentTrack.src) instanceof AudioBuffer
+      : false;
     return {
       muted: this.muted,
       isPlaying: this.isPlaying,
-      hasCustomTrack: this.hasCustomTrack,
+      hasCustomTrack,
+      tracks: this.tracks,
+      currentIndex: this.currentIndex,
+      currentTrack,
+      autoSync: this.autoSync,
     };
   }
 
@@ -43,7 +194,9 @@ class SoundEngine {
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
     }
@@ -53,71 +206,306 @@ class SoundEngine {
     return this.ctx;
   }
 
-  async initTrack(src: string) {
-    if (this.customTrackChecked) return;
-    this.customTrackChecked = true;
-    try {
-      const res = await fetch(src, { method: 'HEAD' });
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('audio')) {
-        this.hasCustomTrack = true;
-        this.audioEl = new Audio(src);
-        this.audioEl.loop = true;
-        this.audioEl.volume = 0.45;
-        this.emit();
+  private async loadTrackBuffer(src: string): Promise<AudioBuffer | null> {
+    if (this.bufferCache.has(src)) {
+      return this.bufferCache.get(src) ?? null;
+    }
+    const existing = this.loadingPromises.get(src);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(src, { cache: 'force-cache' });
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!res.ok || contentType.includes('text/html')) {
+          this.bufferCache.set(src, null);
+          return null;
+        }
+        const arrayBuf = await res.arrayBuffer();
+        const ctx = this.ensureContext();
+        if (!ctx) {
+          this.bufferCache.set(src, null);
+          return null;
+        }
+        const decoded = await ctx.decodeAudioData(arrayBuf);
+        this.bufferCache.set(src, decoded);
+        return decoded;
+      } catch {
+        this.bufferCache.set(src, null);
+        return null;
+      } finally {
+        this.loadingPromises.delete(src);
       }
-    } catch {
-      this.hasCustomTrack = false;
+    })();
+
+    this.loadingPromises.set(src, promise);
+    return promise;
+  }
+
+  private clearGapTimer() {
+    if (this.gapTimer !== null) {
+      window.clearTimeout(this.gapTimer);
+      this.gapTimer = null;
     }
   }
 
-  startMusic(src?: string) {
-    this.ensureContext();
-    if (src && !this.customTrackChecked) {
-      void this.initTrack(src).then(() => {
-        if (this.hasCustomTrack && this.audioEl && !this.muted) {
-          void this.audioEl.play().catch(() => {});
-        }
-      });
+  private fadeOutActivePlayback(durationMs = SCROLL_FADE_OUT_MS) {
+    const playback = this.activePlayback;
+    if (!playback) return;
+    this.activePlayback = null;
+    playback.stoppedManually = true;
+
+    const ctx = this.ctx;
+    if (!ctx) {
+      try {
+        playback.source.stop();
+      } catch {
+        // ignore if already stopped
+      }
+      return;
     }
 
-    if (this.isPlaying) return;
+    const now = ctx.currentTime;
+    const elapsed = Math.max(0, now - playback.startedCtxTime);
+    const currentPos = playback.startOffset + elapsed;
+    if (currentPos < playback.duration - END_FADE_SEC) {
+      this.trackOffsets.set(playback.track.src, currentPos);
+    } else {
+      this.trackOffsets.set(playback.track.src, 0);
+    }
+
+    const gain = playback.gainNode.gain;
+    const fadeSec = Math.max(0.05, durationMs / 1000);
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(Math.max(0.0001, gain.value), now);
+    gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+
+    try {
+      playback.source.stop(now + fadeSec + 0.03);
+    } catch {
+      // ignore if already stopped
+    }
+  }
+
+  private startBufferPlayback(track: AudioTrack, buffer: AudioBuffer) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    let offset = this.trackOffsets.get(track.src) ?? 0;
+    if (offset >= buffer.duration - END_FADE_SEC) {
+      offset = 0;
+      this.trackOffsets.set(track.src, 0);
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const gainNode = ctx.createGain();
+    source.connect(gainNode);
+    gainNode.connect(ctx.destination);
+
+    const now = ctx.currentTime;
+    const fadeInSec = SCROLL_FADE_IN_MS / 1000;
+    const remaining = Math.max(0.1, buffer.duration - offset);
+
+    gainNode.gain.setValueAtTime(0.0001, now);
+    gainNode.gain.linearRampToValueAtTime(TARGET_VOLUME, now + Math.min(fadeInSec, remaining * 0.5));
+
+    if (remaining > END_FADE_SEC + fadeInSec) {
+      const fadeOutStart = now + (remaining - END_FADE_SEC);
+      gainNode.gain.setValueAtTime(TARGET_VOLUME, fadeOutStart);
+      gainNode.gain.linearRampToValueAtTime(0.0001, now + remaining);
+    }
+
+    const playback: ActivePlayback = {
+      track,
+      source,
+      gainNode,
+      startedCtxTime: now,
+      startOffset: offset,
+      duration: buffer.duration,
+      stoppedManually: false,
+    };
+
+    source.onended = () => {
+      if (playback.stoppedManually || this.activePlayback !== playback) return;
+      this.activePlayback = null;
+      this.trackOffsets.set(track.src, 0);
+      this.clearGapTimer();
+
+      this.gapTimer = window.setTimeout(() => {
+        this.gapTimer = null;
+        if (this.muted || !this.isPlaying) return;
+        const current = this.tracks[this.currentIndex];
+        if (!current || current.src !== track.src) return;
+
+        if (this.autoSync && track.chapters.includes('finale')) {
+          this.startBufferPlayback(track, buffer);
+        } else {
+          void this.nextTrack(true);
+        }
+      }, END_GAP_MS);
+    };
+
+    this.activePlayback = playback;
+    source.start(0, offset);
+  }
+
+  private stopAmbientLoop() {
+    if (this.ambientTimer !== null) {
+      window.clearTimeout(this.ambientTimer);
+      this.ambientTimer = null;
+    }
+  }
+
+  private startAmbientLoop(mood: FallbackMood) {
+    this.stopAmbientLoop();
+    const pattern = MOOD_PATTERNS[mood];
+    this.ambientStep = 0;
+
+    const scheduleNext = () => {
+      const current = this.tracks[this.currentIndex];
+      const hasCustom = current ? this.bufferCache.get(current.src) instanceof AudioBuffer : false;
+      if (this.muted || !this.isPlaying || hasCustom) return;
+
+      const step = pattern[this.ambientStep % pattern.length];
+      this.playTone(step.freq, step.durationSec ?? 1.4, 0.042, 'sine');
+      if (step.harmonyFreq) {
+        this.playTone(step.harmonyFreq, (step.durationSec ?? 1.4) * 1.15, 0.024, 'sine');
+      }
+      if (mood === 'sunshine' || mood === 'thousandYears') {
+        this.playTone(step.freq * 2, (step.durationSec ?? 1.2) * 0.65, 0.014, 'triangle');
+      }
+      this.ambientStep += 1;
+      this.ambientTimer = window.setTimeout(scheduleNext, step.stepMs);
+    };
+
+    scheduleNext();
+  }
+
+  async startPlaylist(tracks: AudioTrack[], autoSync = true) {
+    this.ensureContext();
+    this.tracks = tracks;
+    this.autoSync = autoSync;
     this.isPlaying = true;
     this.muted = false;
 
-    if (this.hasCustomTrack && this.audioEl) {
-      void this.audioEl.play().catch(() => {});
-    } else {
-      this.startAmbientLoop();
-    }
-    this.emit();
+    // Pre-fetch and decode tracks in memory so scrolling transitions are instant
+    void Promise.all(tracks.map((t) => this.loadTrackBuffer(t.src)));
+
+    await this.playIndex(this.currentIndex);
   }
 
-  private startAmbientLoop() {
-    if (this.ambientTimer !== null) return;
-    // Gentle generative music-box arpeggio every 2.4s when no MP3 is loaded
-    const notes = [523.25, 659.25, 783.99, 987.77, 880.0, 659.25];
-    let step = 0;
-    this.ambientTimer = window.setInterval(() => {
-      if (this.muted || !this.isPlaying || this.hasCustomTrack) return;
-      this.playTone(notes[step % notes.length], 1.4, 0.025, 'sine');
-      step += 1;
-    }, 2200);
+  private async playIndex(index: number) {
+    if (this.tracks.length === 0) return;
+    const safeIdx = ((index % this.tracks.length) + this.tracks.length) % this.tracks.length;
+    this.currentIndex = safeIdx;
+    const track = this.tracks[safeIdx];
+    const nonce = ++this.switchNonce;
+
+    this.clearGapTimer();
+    this.stopAmbientLoop();
+
+    const hadPlayingPlayback = Boolean(this.activePlayback);
+    if (this.activePlayback && this.activePlayback.track.src !== track.src) {
+      this.fadeOutActivePlayback(SCROLL_FADE_OUT_MS);
+    }
+    this.emit();
+
+    const buffer = await this.loadTrackBuffer(track.src);
+    if (nonce !== this.switchNonce) return;
+
+    const beginNext = () => {
+      if (nonce !== this.switchNonce || this.muted || !this.isPlaying) return;
+      if (buffer) {
+        this.stopAmbientLoop();
+        if (this.activePlayback?.track.src !== track.src) {
+          this.startBufferPlayback(track, buffer);
+        }
+      } else if (track.fallbackMood) {
+        this.startAmbientLoop(track.fallbackMood);
+      }
+      this.emit();
+    };
+
+    if (hadPlayingPlayback) {
+      this.gapTimer = window.setTimeout(() => {
+        this.gapTimer = null;
+        beginNext();
+      }, SCROLL_GAP_MS);
+    } else {
+      beginNext();
+    }
+  }
+
+  async selectTrack(indexOrId: number | string, fromChapterSync = false) {
+    if (this.tracks.length === 0) return;
+    const idx =
+      typeof indexOrId === 'number'
+        ? indexOrId
+        : this.tracks.findIndex((t) => t.id === indexOrId);
+    if (idx < 0) return;
+
+    if (!fromChapterSync) {
+      this.autoSync = false;
+      this.playChime(idx + 1);
+    }
+
+    this.isPlaying = true;
+    this.muted = false;
+    await this.playIndex(idx);
+  }
+
+  async nextTrack(fromAutoAdvance = false) {
+    if (this.tracks.length === 0) return;
+    if (!fromAutoAdvance) {
+      this.autoSync = false;
+      this.playChime(4);
+    }
+    this.isPlaying = true;
+    this.muted = false;
+    await this.playIndex(this.currentIndex + 1);
+  }
+
+  async prevTrack() {
+    if (this.tracks.length === 0) return;
+    this.autoSync = false;
+    this.playChime(2);
+    this.isPlaying = true;
+    this.muted = false;
+    await this.playIndex(this.currentIndex - 1);
+  }
+
+  setChapter(chapterId: string) {
+    this.lastChapterId = chapterId;
+    if (!this.autoSync || !this.isPlaying || this.muted) return;
+    const targetIdx = this.tracks.findIndex((t) => t.chapters.includes(chapterId));
+    if (targetIdx !== -1 && targetIdx !== this.currentIndex) {
+      void this.playIndex(targetIdx);
+    }
+  }
+
+  toggleAutoSync() {
+    this.autoSync = !this.autoSync;
+    this.playChime(this.autoSync ? 5 : 1);
+    if (this.autoSync && this.lastChapterId) {
+      this.setChapter(this.lastChapterId);
+    }
+    this.emit();
   }
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.audioEl && this.hasCustomTrack) {
-      if (this.muted) {
-        this.audioEl.pause();
-      } else {
-        this.isPlaying = true;
-        void this.audioEl.play().catch(() => {});
-      }
-    } else if (!this.muted && !this.isPlaying) {
-      this.startMusic();
+    if (this.muted) {
+      this.clearGapTimer();
+      this.fadeOutActivePlayback(350);
+      this.stopAmbientLoop();
+      this.emit();
+    } else {
+      this.ensureContext();
+      this.isPlaying = true;
+      void this.playIndex(this.currentIndex);
     }
-    this.emit();
   }
 
   private playTone(

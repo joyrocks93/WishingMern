@@ -53,8 +53,13 @@ export function ConstellationSection() {
           </p>
         </motion.div>
 
-        {/* Interactive SVG Heart Constellation */}
+        {/* Interactive SVG Sagittarius Constellation */}
         <div className="glass-card relative mt-8 overflow-hidden rounded-3xl p-4 sm:p-6">
+          <div className="mb-1 flex items-center justify-between text-[10px] font-medium tracking-[0.2em] text-[#F3D5C0]/65 uppercase">
+            <span>♐ Sagittarius</span>
+            <span>Written In The Stars</span>
+          </div>
+
           <div className="relative mx-auto aspect-[5/4] w-full max-w-[380px]">
             <svg viewBox="0 0 100 94" className="h-full w-full overflow-visible">
               <defs>
@@ -64,6 +69,17 @@ export function ConstellationSection() {
                   <stop offset="100%" stopColor="#E8B4B8" stopOpacity="0" />
                 </radialGradient>
               </defs>
+
+              {/* Subtle celestial zodiac orbit ring */}
+              <circle
+                cx="50"
+                cy="47"
+                r="41"
+                fill="none"
+                stroke="rgba(232,180,184,0.1)"
+                strokeWidth="0.35"
+                strokeDasharray="1.4 2"
+              />
 
               {/* Connecting Constellation Lines */}
               {edges.map(([fromId, toId]) => {

@@ -9,12 +9,15 @@ Drop your photos into `public/photos/` (e.g., `photo-1.jpg` through `photo-6.jpg
 
 ### 2. Customize Names, Dates & Passcode
 Open `src/data/birthdayConfig.ts`:
-- `passcode.code`: Set your 4-digit secret date (default: `"2512"`). She can also long-press the heart icon to unlock!
+- `passcode.code`: Set your 4-digit secret date (default: `"2612"`). She can also long-press the heart icon to unlock!
 - `togetherSinceISO`: Set your anniversary or special date for the live ticking counter.
 - `loveLetter`: Edit any lines in the wax-sealed note or your signature.
 
-### 3. Add Your Own Song (Optional)
-Drop any `.mp3` file at `public/audio/our-song.mp3`. Without it, the app automatically plays gentle synthesized music-box chimes and celebratory chords.
+### 3. Add Multiple Songs Across Her Journey (Optional)
+Drop your `.mp3` files into `public/audio/` (`song-1.mp3`, `song-2.mp3`, `song-3.mp3`, `song-4.mp3`), or customize the playlist, titles, and chapter mappings in `src/data/birthdayConfig.ts` under `soundtrack.tracks`.
+- With **Story Sync: On**, scrolling to new chapters smoothly crossfades to that chapter's song.
+- She can also open the top-right **Journey Soundtrack** drawer anytime to skip songs or pick any track manually.
+- Without MP3 files, each track automatically plays its own distinct synthesized starlight music-box melody.
 
 ## Local Development & Deployment
 ```bash
