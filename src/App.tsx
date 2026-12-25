@@ -4,6 +4,7 @@ import { CelebrationProvider } from './components/canvas/CelebrationCanvas';
 import { StarfieldCanvas } from './components/canvas/StarfieldCanvas';
 import { FloatingMusicPlayer } from './components/FloatingMusicPlayer';
 import { PreloadGate } from './components/PreloadGate';
+import { ReactionRecorder } from './components/ReactionRecorder';
 import { BirthdayCakeSection } from './components/chapters/BirthdayCakeSection';
 import { ConstellationSection } from './components/chapters/ConstellationSection';
 import { FinaleLanternSection } from './components/chapters/FinaleLanternSection';
@@ -14,6 +15,7 @@ import { LoveLetterSection } from './components/chapters/LoveLetterSection';
 import { MemoryTimelineSection } from './components/chapters/MemoryTimelineSection';
 import { PolaroidDeckSection } from './components/chapters/PolaroidDeckSection';
 import { soundEngine } from './utils/soundEngine';
+import { reactionManager } from './utils/reactionStore';
 
 const NAV_CHAPTERS = [
   { id: 'hero', label: 'Start' },
@@ -85,6 +87,7 @@ function StoryExperience() {
       className="relative z-10"
     >
       <FloatingMusicPlayer />
+      <ReactionRecorder />
 
       <HeroSection />
       <BirthdayCakeSection />
@@ -117,6 +120,10 @@ function StoryExperience() {
 export function App() {
   const [assetsReady, setAssetsReady] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+
+  useEffect(() => {
+    reactionManager.init();
+  }, []);
 
   return (
     <MotionConfig reducedMotion="user">

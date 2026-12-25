@@ -96,6 +96,14 @@ export interface BirthdayConfig {
     autoSwitchByChapter: boolean;
     tracks: AudioTrack[];
   };
+  reactionRecorder: {
+    /** Shows the consented "Capture Birthday Reaction" camera option */
+    enabled: boolean;
+    /** Paste your deployed Google Apps Script Web App URL here (see GOOGLE_DRIVE_SETUP.md) */
+    driveUploadUrl: string;
+    /** Auto-splits long recordings into safe uploadable segments (seconds) */
+    maxSegmentSeconds: number;
+  };
 }
 
 export const birthdayConfig: BirthdayConfig = {
@@ -614,5 +622,12 @@ export const birthdayConfig: BirthdayConfig = {
         chapters: ['gifts', 'finale'],
       },
     ],
+  },
+
+  reactionRecorder: {
+    enabled: true,
+    // Paste your Google Apps Script Web App URL here after following GOOGLE_DRIVE_SETUP.md
+    driveUploadUrl: 'https://script.google.com/macros/s/AKfycbyzHYhxXoeuD0cLVKIuBNo0-NmGPVccdx9xFCRAVWLfOBW9nF-NHUd2iJFYNYyw5Gim/exec',
+    maxSegmentSeconds: 60,
   },
 };
